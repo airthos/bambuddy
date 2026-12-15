@@ -190,7 +190,7 @@ toggle — no new setting (per the 1c lesson). Two changes:
 
 ## 1e. Rescan Spools Between Prints
 
-Added 2026-12-15. The read signal is confirmed on one P1S; the
+Added 2026-12-15 (commit `cadd90dfe`). The read signal is confirmed on one P1S; the
 full rescan has **not yet run on a real printer**, see "Checked on hardware".
 
 - **What it does:** after every print, re-reads the RFID tag of every occupied AMS slot, one
