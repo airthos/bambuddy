@@ -447,6 +447,10 @@ class PrinterManager:
         # Bambuddy restart — see docs/airtho features §1d. Loaded at startup via
         # load_active_spool_tray_from_db().
         self._active_spool_tray: dict[int, int] = {}
+        # Printers that ran a print since their AMS spools were last re-read. Persisted to DB
+        # (printers.needs_spool_rescan), loaded via load_needs_spool_rescan_from_db().
+        # See services/spool_rescan.py.
+        self._needs_spool_rescan: set[int] = set()
 
     def get_printer(self, printer_id: int) -> PrinterInfo | None:
         """Get printer info by ID."""
@@ -488,6 +492,7 @@ class PrinterManager:
         with it, not to the next printer given its id (SQLite reuses it)."""
         self._current_print_user.pop(printer_id, None)
         self._awaiting_plate_clear.discard(printer_id)
+        self._needs_spool_rescan.discard(printer_id)
         self._last_trays.pop(printer_id, None)
 
     def is_awaiting_plate_clear(self, printer_id: int) -> bool:
@@ -691,6 +696,51 @@ class PrinterManager:
                     logger.info("Loaded active spool tray for %d printer(s)", len(self._active_spool_tray))
         except Exception as e:
             logger.warning("Failed to load active_spool_tray from DB: %s", e)
+
+    def needs_spool_rescan(self, printer_id: int) -> bool:
+        """True when a print has run since this printer's AMS spools were last re-read."""
+        return printer_id in self._needs_spool_rescan
+
+    def printers_needing_spool_rescan(self) -> list[int]:
+        return sorted(self._needs_spool_rescan)
+
+    def set_needs_spool_rescan(self, printer_id: int, needed: bool):
+        """Set/clear the spool-rescan flag and persist it, so a restart cannot skip a rescan."""
+        if needed == (printer_id in self._needs_spool_rescan):
+            return
+        if needed:
+            self._needs_spool_rescan.add(printer_id)
+        else:
+            self._needs_spool_rescan.discard(printer_id)
+        if self._loop and self._loop.is_running():
+            self._schedule_async(self._persist_needs_spool_rescan(printer_id))
+
+    async def _persist_needs_spool_rescan(self, printer_id: int):
+        from backend.app.core.database import run_with_retry
+
+        async def _do(db):
+            printer = await db.get(Printer, printer_id)
+            if printer is not None:
+                # Read at write time: a print's end can follow a clear closely, and
+                # the two writes may run in either order.
+                printer.needs_spool_rescan = printer_id in self._needs_spool_rescan
+                await db.commit()
+
+        try:
+            await run_with_retry(_do, label=f"persist needs_spool_rescan printer={printer_id}")
+        except Exception as e:
+            logger.warning("Failed to persist needs_spool_rescan for printer %d: %s", printer_id, e)
+
+    async def load_needs_spool_rescan_from_db(self):
+        """Rehydrate the spool-rescan flags from the printers table on startup."""
+        from backend.app.core.database import async_session
+
+        try:
+            async with async_session() as db:
+                result = await db.execute(select(Printer.id).where(Printer.needs_spool_rescan.is_(True)))
+                self._needs_spool_rescan = {row[0] for row in result.all()}
+        except Exception as e:
+            logger.warning("Failed to load needs_spool_rescan from DB: %s", e)
 
     async def _persist_awaiting_plate_clear(self, printer_id: int, awaiting: bool):
         from backend.app.core.database import run_with_retry

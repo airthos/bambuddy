@@ -59,6 +59,9 @@ class Printer(Base):
     # restart — the next job resumes on the same spool instead of falling back to slot-1
     # order. NULL until the first print establishes a spool. See docs/airtho features §1d.
     active_spool_tray: Mapped[int | None] = mapped_column(default=None, nullable=True)
+    # True from the start of a print until every AMS spool has been re-read after it.
+    # Holds dispatch while the rescan_spools_between_prints setting is on.
+    needs_spool_rescan: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Optional per-printer WLED preset mapping. WLED owns all visual effects.
     wled_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

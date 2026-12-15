@@ -128,6 +128,8 @@ class TestPlateClearGate:
                     pass
 
         mock_pm.set_awaiting_plate_clear.assert_any_call(1, True)
+        # Airtho fork: the spools were used whichever way the print ended.
+        mock_pm.set_needs_spool_rescan.assert_called_once_with(1, True)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

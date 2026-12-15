@@ -1293,6 +1293,10 @@ class PrinterState:
     ams_status: int = 0
     ams_status_main: int = 0  # (ams_status >> 8) & 0xFF
     ams_status_sub: int = 0  # ams_status & 0xFF
+    # Slots whose RFID tag is being read right now (ams.tray_reading_bits), and the
+    # time.monotonic() of the last push that reported any read (services/spool_rescan.py).
+    tray_reading_bits: int = 0
+    ams_rfid_seen_at: float = 0.0
     # mc_print_sub_stage - filament change step indicator from print.mc_print_sub_stage
     # Used by OrcaSlicer/BambuStudio to track progress during filament load/unload
     mc_print_sub_stage: int = 0
@@ -1387,6 +1391,11 @@ class PrinterState:
     # which uses the old protocol path; field not yet found). Consumers must treat
     # None as "no opinion" — preserving today's behaviour, NOT as "disabled".
     ams_filament_backup: bool | None = None
+
+    @property
+    def ams_reading_rfid(self) -> bool:
+        """The AMS is reading a tag (ams_status main 2 = rfid_identifying)."""
+        return self.ams_status_main == 2 or self.tray_reading_bits != 0
 
 
 # Stage name mapping from BambuStudio DeviceManager.cpp
@@ -2829,6 +2838,7 @@ class BambuMQTTClient:
                 # Compute main and sub status
                 self.state.ams_status_sub = self.state.ams_status & 0xFF
                 self.state.ams_status_main = (self.state.ams_status >> 8) & 0xFF
+                self._note_rfid_reading()
 
                 # Log when ams_status changes (for filament change tracking debug)
                 self._debug_on_change(
@@ -3443,6 +3453,11 @@ class BambuMQTTClient:
                     )
                 self._has_a2l_am_unit = True
 
+    def _note_rfid_reading(self) -> None:
+        """Stamp the push, so a read shorter than a poller's interval is not missed."""
+        if self.state.ams_reading_rfid:
+            self.state.ams_rfid_seen_at = time.monotonic()
+
     @property
     def tray_layout(self) -> TrayLayout:
         """How this printer numbers its trays (utils.tray_ids); rebuilt only when its units change."""
@@ -3653,6 +3668,7 @@ class BambuMQTTClient:
                 # Compute main and sub status
                 self.state.ams_status_sub = self.state.ams_status & 0xFF
                 self.state.ams_status_main = (self.state.ams_status >> 8) & 0xFF
+                self._note_rfid_reading()
                 self._debug_on_change(
                     "ams_status:ams",
                     self.state.ams_status,
@@ -3662,6 +3678,13 @@ class BambuMQTTClient:
                     self.state.ams_status_main,
                     self.state.ams_status_sub,
                 )
+
+            if "tray_reading_bits" in ams_data:
+                try:
+                    self.state.tray_reading_bits = int(str(ams_data["tray_reading_bits"]), 16)
+                except ValueError:
+                    self.state.tray_reading_bits = 0
+                self._note_rfid_reading()
 
             # Parse tray_tar / tray_pre (RAW). These identify the slot the firmware
             # now expects (tray_tar) and the slot loaded before (tray_pre) — the key

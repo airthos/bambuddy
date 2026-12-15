@@ -73,6 +73,7 @@ from backend.app.services.spool_assignment_notifications import (
     _global_tray_from_assignment,
     _slot_label_from_global_tray,
 )
+from backend.app.services.spool_rescan import spool_rescan_service
 from backend.app.utils.ams_drying import is_countdown_parked
 from backend.app.utils.ams_humidity import ams_humidity_percent
 from backend.app.utils.archive_paths import archive_photos_dir
@@ -1685,6 +1686,7 @@ class PrintScheduler:
                 del keyed[key]
         for item_id in [i for i, sent in self._sent_unstarted_print.items() if sent[0] == printer_id]:
             del self._sent_unstarted_print[item_id]
+        spool_rescan_service.forget_printer(printer_id)
 
     async def check_queue(self) -> bool:
         """Check for prints ready to start.
@@ -1778,6 +1780,10 @@ class PrintScheduler:
             # Dispatch and track scheduled drying runs (#2638)
             await self._check_scheduled_dryings(db)
 
+            # Airtho fork: before the empty-queue exit, so the spools are already
+            # read by the time a job arrives.
+            await self._start_spool_rescans(db)
+
             if not items:
                 # No dispatchable pending items — still check auto-drying on idle
                 # printers, but keep any printer with an upload still in flight
@@ -1797,7 +1803,7 @@ class PrintScheduler:
                 await self._check_auto_drying(db, [], inflight_printers)
                 await self._check_filament_low(db)
                 await self._check_stock_forecast(db)
-                return bool(self._inflight)
+                return bool(self._inflight) or spool_rescan_service.running
 
             logger.info(
                 "Queue check: found %d pending items: %s",
@@ -2778,7 +2784,9 @@ class PrintScheduler:
             # a slot freed mid-tick refills within seconds rather than after the
             # 30 s idle sleep (#2602). Selecting anything this pass (launched or
             # deferred because the pool was full) also counts as productive.
-            return bool(dispatch_ids) or bool(self._inflight)
+            # A running spool rescan counts too: the job it holds should go out
+            # seconds after the last spool is read.
+            return bool(dispatch_ids) or bool(self._inflight) or spool_rescan_service.running
 
     def _launch_uploads(self, item_ids: list[int], item_printers: dict[int, int | None], limit: int) -> None:
         """Launch selected uploads as a refillable pool, capped at ``limit`` (#2602).
@@ -3530,6 +3538,7 @@ class PrintScheduler:
         printers_busy = []
         # Printers out of dispatch after a refused upload, worded as the
         # printer's own queue rows word it: "Busy" would read as printing (#3409).
+        # A failed spool rescan (Airtho fork) is listed here for the same reason.
         printers_refused: list[str] = []
         printers_offline = []
         printers_offline_no_plug = []
@@ -3590,7 +3599,11 @@ class PrintScheduler:
                             missing_colors,
                         )
                         continue
-                printers_busy.append(printer.name)
+                rescan_reason = spool_rescan_service.hold_reason(printer.id, printer.name)
+                if rescan_reason and not self._is_busy_only(rescan_reason):
+                    printers_refused.append(rescan_reason)
+                else:
+                    printers_busy.append(f"{printer.name} (rescanning spools)" if rescan_reason else printer.name)
                 continue
 
             # Validate filament compatibility if required types are specified
@@ -5453,7 +5466,37 @@ class PrintScheduler:
 
         return True
 
-    def _is_printer_idle(self, printer_id: int, require_plate_clear: bool = True) -> bool:
+    async def _start_spool_rescans(self, db: AsyncSession) -> None:
+        """Re-read the AMS spools of every printer that has finished a print since the last read.
+
+        Airtho fork, services/spool_rescan.py. Starts only on a printer that could
+        otherwise take a job: not during an upload or the post-dispatch hold (a print
+        is imminent), and not before the last print's filament usage is booked, which
+        reads the same remain values a re-read refreshes.
+        """
+        spool_rescan_service.enabled = await self._get_bool_setting(db, "rescan_spools_between_prints")
+        if not spool_rescan_service.enabled:
+            return
+        due = [p for p in printer_manager.printers_needing_spool_rescan() if spool_rescan_service.is_due(p)]
+        if not due:
+            return
+
+        from backend.app.services.usage_tracker import is_completing
+
+        printing = await db.execute(select(PrintQueueItem.printer_id).where(PrintQueueItem.status == "printing"))
+        busy = {pid for (pid,) in printing.all()} | {pid for (_task, pid) in self._inflight.values()}
+        for printer_id in due:
+            if (
+                printer_id not in busy
+                and not is_completing(printer_id)
+                and not self._printer_in_dispatch_hold(printer_id)
+                and self._is_printer_idle(printer_id, ignore_spool_rescan=True)
+            ):
+                spool_rescan_service.start(printer_id)
+
+    def _is_printer_idle(
+        self, printer_id: int, require_plate_clear: bool = True, *, ignore_spool_rescan: bool = False
+    ) -> bool:
         """Check if a printer is connected and idle."""
         if not printer_manager.is_connected(printer_id):
             logger.debug("Printer %d: not connected", printer_id)
@@ -5508,6 +5551,11 @@ class PrintScheduler:
                 len(blocking_hms),
             )
             return False
+
+        # Airtho fork: every spool is re-read between prints (services/spool_rescan.py).
+        if not ignore_spool_rescan and spool_rescan_service.blocks_dispatch(printer_id):
+            logger.debug("Printer %d: not idle — spools not rescanned since the last print", printer_id)
+            return False
         return True
 
     @staticmethod
@@ -5532,7 +5580,7 @@ class PrintScheduler:
         # require_plate_clear setting after a failed/cancelled print, so say so.
         if printer_manager.is_awaiting_plate_clear(printer_id):
             return f"Waiting for plate confirmation: {printer_name}"
-        return f"Busy: {printer_name}"
+        return spool_rescan_service.hold_reason(printer_id, printer_name) or f"Busy: {printer_name}"
 
     async def _get_setting(self, db: AsyncSession, key: str) -> str | None:
         """Read a setting value from the database."""

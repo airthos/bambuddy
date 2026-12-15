@@ -112,6 +112,11 @@ class AppSettings(BaseModel):
         "fed from (finish one spool before starting another). Designed for non-RFID spools where "
         "remaining weight is unknown.",
     )
+    rescan_spools_between_prints: bool = Field(
+        default=False,
+        description="After every print, re-read the RFID tag of every AMS spool and hold the queue on that "
+        "printer until all of them have been read.",
+    )
 
     # Updates
     check_updates: bool = Field(default=True, description="Automatically check for updates on startup")
@@ -824,6 +829,7 @@ class AppSettingsUpdate(BaseModel):
     disable_filament_warnings: bool | None = None
     prefer_lowest_filament: bool | None = None
     prefer_recently_used_filament: bool | None = None
+    rescan_spools_between_prints: bool | None = None
     check_updates: bool | None = None
     check_printer_firmware: bool | None = None
     include_beta_updates: bool | None = None

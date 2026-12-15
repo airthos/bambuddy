@@ -187,6 +187,8 @@ _BOOL_SETTING_KEYS = frozenset(
         "prefer_lowest_filament",
         # Airtho fork: prefer-recently-used spool (docs/airtho features 1b/1d)
         "prefer_recently_used_filament",
+        # Airtho fork: services/spool_rescan.py
+        "rescan_spools_between_prints",
         "check_updates",
         "check_printer_firmware",
         "include_beta_updates",

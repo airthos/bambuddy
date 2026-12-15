@@ -5071,6 +5071,10 @@ async def on_print_start(printer_id: int, data: dict):
 
     octoeverywhere_detection_service.reset_printer(printer_id)
 
+    # Airtho fork: this print will have used its spools (services/spool_rescan.py).
+    # Raised now as well as at the end, so it is already up when the printer turns idle.
+    printer_manager.set_needs_spool_rescan(printer_id, True)
+
     try:
         notify_live_activities.print_started(printer_id, printer_manager.get_status(printer_id), data)
     except Exception:
@@ -9410,6 +9414,9 @@ async def _close_out_print(printer_id: int, data: dict):
     _user_stopped_printers.discard(printer_id)
     _kill_switch_stopped.discard(printer_id)
 
+    # Airtho fork: covers a print whose start Bambuddy did not see.
+    printer_manager.set_needs_spool_rescan(printer_id, True)
+
     # Raise the plate-clear gate for queued dispatch (#961). Any terminal status
     # may have left material on the bed: a user can cancel ten hours into a
     # twelve-hour print, a printer can self-abort mid-job after a clog, and a
@@ -12287,6 +12294,7 @@ async def lifespan(app: FastAPI):
     # Rehydrate persisted active spool tray so "prefer recently-used spool" sequential
     # order resumes on the same spool after a restart (docs/airtho features §1d)
     await printer_manager.load_active_spool_tray_from_db()
+    await printer_manager.load_needs_spool_rescan_from_db()
 
     # Layer change callback for external camera timelapse
     async def on_layer_change(printer_id: int, layer_num: int):

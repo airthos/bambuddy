@@ -2321,6 +2321,8 @@ export default {
     preferLowestFilamentDesc: 'When multiple spools match, use the one with the least filament remaining',
     preferRecentlyUsedFilament: 'Prefer recently-used spool',
     preferRecentlyUsedFilamentDesc: 'When multiple spools match, keep using the slot this printer last fed from so one spool is finished before the next is started (best for non-RFID spools)',
+    rescanSpoolsBetweenPrints: 'Rescan all spools between prints',
+    rescanSpoolsBetweenPrintsDesc: 'After every print, re-read the RFID tag of every AMS spool. The next queued print does not start on that printer until all of them have been read. Filament left loaded is unloaded first.',
     preferLowestFilamentBackupNote: 'Only takes effect when AMS Filament Backup is enabled on the printer — otherwise the printer cannot switch to a second spool when the picked one runs out.',
     trackingModeBuiltIn: 'Built-in Inventory',
     trackingModeBuiltInDesc: 'RFID auto-matching and usage tracking included',

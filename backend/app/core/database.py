@@ -4197,6 +4197,9 @@ async def _run_migrations(conn):
     # currently draining so "prefer recently-used spool" sequential order survives a restart.
     await _safe_execute(conn, "ALTER TABLE printers ADD COLUMN active_spool_tray INTEGER")
 
+    # Migration: Add needs_spool_rescan column to printers (Airtho fork, rescan spools between prints)
+    await _safe_execute(conn, "ALTER TABLE printers ADD COLUMN needs_spool_rescan BOOLEAN DEFAULT FALSE NOT NULL")
+
     # Migration: Add REST/Webhook smart plug fields
     await _safe_execute(conn, "ALTER TABLE smart_plugs ADD COLUMN rest_on_url VARCHAR(500)")
     await _safe_execute(conn, "ALTER TABLE smart_plugs ADD COLUMN rest_on_body TEXT")

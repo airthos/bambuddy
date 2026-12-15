@@ -188,6 +188,52 @@ toggle — no new setting (per the 1c lesson). Two changes:
   diagnosing spool-order behavior, confirm the `printers.active_spool_tray` column
   actually exists in the server DB (the migration runs on service start after deploy).
 
+## 1e. Rescan Spools Between Prints
+
+Added 2026-12-15. The read signal is confirmed on one P1S; the
+full rescan has **not yet run on a real printer**, see "Checked on hardware".
+
+- **What it does:** after every print, re-reads the RFID tag of every occupied AMS slot, one
+  at a time. The queue does not start another print on that printer until all of them have
+  been read.
+- **Setting:** `rescan_spools_between_prints` (Settings → Filament → Filament checks),
+  **off by default**, applies to all printers.
+- **How it holds the queue:** `printers.needs_spool_rescan`, persisted like
+  `awaiting_plate_clear`. `main.py` raises it when a print starts and again when it ends
+  (any outcome), whether or not the setting is on, so turning the setting on takes effect
+  for printers that are already idle. `_is_printer_idle` returns False while it is up and
+  the setting is on. Every Bambuddy print goes through that gate.
+- **How it rescans:** `PrintScheduler._start_spool_rescans` runs every pass, including with
+  an empty queue, and starts `services/spool_rescan.py` on a printer that could otherwise
+  take a job. It waits for the plate-clear gate, HMS faults, uploads and the post-dispatch
+  hold, and for `usage_tracker.is_completing`, because usage booking reads the same
+  `remain` values a re-read refreshes.
+- **What counts as read:** the printer reporting the read (`ams_status` main = 2, or a bit in
+  `tray_reading_bits`) and then reporting it over. The `ams_get_rfid` acknowledgement is not
+  enough; it comes before the AMS moves. A spool with no tag counts once the AMS has finished
+  trying. `ams_status` resting at 768 (main 3, assist) is not a read.
+- **Loaded filament is unloaded first.** The AMS cannot turn a loaded spool. The farm end
+  G-code already unloads (`T255`); this covers cancelled prints, after the plate is confirmed
+  clear. It heats the nozzle and moves the toolhead.
+- **When it fails:** two attempts per slot, then the printer stays held, the waiting job shows
+  `Spool rescan failed on <printer>: <slot>: <why>` and sends the normal "job waiting"
+  notification. It tries again every 5 minutes. Turning the setting off releases the queue at
+  the next scheduler pass. There is deliberately no "give up and print anyway" timeout: the
+  request was to block until every spool is read.
+- **Not covered:** prints started at the printer's screen or sent straight from Bambu Studio;
+  Bambuddy cannot block those. An AMS that is drying refuses the read, so the queue waits for
+  it (the farm's AMS units do not dry).
+- **Checked on hardware:** one slot re-read on 3DP 2 (P1S, firmware 01.10.00.00, nothing
+  loaded) on 2026-12-15. `tray_reading_bits` went to `8` (slot 4) 6.6 s after the command and
+  back to `0` at 32.8 s; `ams_status` was never sent, so the bits are the only signal there.
+  Meanwhile the slot's data went blank and `tray_now` briefly named slots 3 and 4 with nothing
+  loaded. The messages are replayed in `test_sequence_recorded_from_a_p1s`. Not tried: several
+  slots in a row, and unloading first. If a printer reports neither signal, its rescans fail
+  with "the AMS did not start reading" and its queue stays held.
+- **Does not refresh the remaining amount here:** `remain` was `-1` (not reported) before and
+  after that re-read.
+- **Tests:** `backend/tests/unit/test_spool_rescan.py`.
+
 ## 2. `scripts/farm_process.py` — Farm Loop End Sequence
 
 Cherry-picked from `airthos/print-farm`, adds the farm's end-of-print loop sequence.

@@ -35,6 +35,9 @@ a full state snapshot. Practically:
   [`incidents/2026-06-underextrusion.md`](incidents/2026-06-underextrusion.md). If a
   printer starts throwing hotend/part-cooling-fan HMS codes, check the front cover
   latching before assuming a fan hardware failure.
+- **Spools in use (checked 2026-12-15 in the server DB)** — every assigned AMS slot on all
+  three printers holds a Bambu Lab PETG spool with an RFID tag. Notes about non-RFID farm
+  spools below and in `features.md` describe the earlier setup.
 - **Generic/third-party PLA humidity** — AMS slots running non-Bambu spools have no RFID
   (`remain=-1`), so `prefer_lowest_filament` is a no-op for them (this is what motivated
   the "Prefer Recently-Used Spool" feature, see [`features.md`](features.md)). Chronic
